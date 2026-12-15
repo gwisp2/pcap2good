@@ -19,6 +19,9 @@ pub mod pipeline;
 pub mod player_data;
 pub mod proto_json;
 
+/// Game version of the AnimeGameData dump embedded at build time.
+pub const GAME_VERSION: &str = env!("PCAP2GOOD_GAME_VERSION");
+
 pub use achievements::{
     Achievement, AchievementExport, AchievementStore, matches_achievement_packet,
 };

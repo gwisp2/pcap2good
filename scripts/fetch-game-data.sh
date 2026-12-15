@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Downloads the game-data files read by build.rs. The revision is pinned so
 # builds are reproducible; update it and build.rs's INPUT_FILES together.
+# Also writes version.txt from the revision's commit message.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 revision="d54f6f0d423ded9d055bb740a3e5f3aa8f2667f1"
 base="https://gitlab.com/Dimbreath/animegamedata2/-/raw/$revision"
+api="https://gitlab.com/api/v4/projects/83871005/repository/commits/$revision"
 target="$root/3rdparty/AnimeGameData"
+version_file="$target/version.txt"
 
 files=(
     "TextMap/TextMap_MediumEN.json"
@@ -29,6 +32,8 @@ files=(
     "ExcelBinOutput/WeaponExcelConfigData.json"
 )
 
+mkdir -p "$target"
+
 for file in "${files[@]}"; do
     destination="$target/$file"
     if [[ -f "$destination" ]]; then
@@ -39,5 +44,17 @@ for file in "${files[@]}"; do
     echo "Downloading $file"
     curl -fsSL "$base/$file" -o "$destination"
 done
+
+if [[ ! -f "$version_file" ]]; then
+    commit="$(curl -fsSL "$api")"
+    title="$(printf '%s' "$commit" | sed -n 's/.*"title":"\([^"]*\)".*/\1/p' | head -n 1)"
+    version="$(printf '%s' "$title" | grep -oE '[0-9]+\.[0-9]+(\.[0-9]+)?' | head -n 1 || true)"
+    if [[ -z "$version" ]]; then
+        echo "Could not determine the game version from commit $revision: $title" >&2
+        exit 1
+    fi
+    echo "Writing version.txt ($version)"
+    printf '%s\n' "$version" > "$version_file"
+fi
 
 echo "Game data is available at $target"

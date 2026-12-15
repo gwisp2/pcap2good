@@ -21,6 +21,9 @@ use serde::de::DeserializeOwned;
 /// Directory holding the AnimeGameData checkout, relative to the workspace root.
 const GAME_DATA_SUBDIR: &str = "3rdparty/AnimeGameData";
 
+/// File holding the game version derived from AnimeGameData's commit message.
+const VERSION_FILE: &str = "version.txt";
+
 /// Protocol definitions used by the bundled packet decoder.
 const PROTO_INPUT: &str = "src/auto_artifactarium/protos.proto";
 
@@ -100,10 +103,38 @@ fn main() -> io::Result<()> {
         println!("cargo:rerun-if-changed={}", data_dir.join(file).display());
     }
 
+    let version_file = data_dir.join(VERSION_FILE);
+    println!("cargo:rerun-if-changed={}", version_file.display());
+    let game_version = read_game_version(&version_file)?;
+    println!("cargo:rustc-env=PCAP2GOOD_GAME_VERSION={game_version}");
+
     let db = load_database(&data_dir)?;
     write_game_data(&db, &out_dir.join("game_data.gz"))?;
 
     Ok(())
+}
+
+/// Reads the game version written by the fetch scripts from AnimeGameData's
+/// commit message.
+fn read_game_version(path: &Path) -> io::Result<String> {
+    let contents = fs::read_to_string(path).map_err(|e| {
+        io::Error::new(
+            e.kind(),
+            format!(
+                "Failed to read {}: {e}.\n\
+                 Create it with scripts/fetch-game-data.sh or scripts/fetch-game-data.ps1.",
+                path.display()
+            ),
+        )
+    })?;
+    let version = contents.trim();
+    if version.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is empty", path.display()),
+        ));
+    }
+    Ok(version.to_owned())
 }
 
 /// Generates the Rust types for the game's protobuf messages.

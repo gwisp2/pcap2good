@@ -497,6 +497,13 @@ impl Pcap2GoodApp {
                 ui.add_space(24.0);
                 ui.heading("pcap2good");
                 ui.label(egui::RichText::new("GOOD extractor for packet captures").weak());
+                ui.label(
+                    egui::RichText::new(format!(
+                        "For game version {}",
+                        pcap2good_core::GAME_VERSION
+                    ))
+                    .weak(),
+                );
                 ui.add_space(24.0);
 
                 let live = egui::Button::new(
