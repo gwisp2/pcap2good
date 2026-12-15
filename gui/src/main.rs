@@ -15,8 +15,9 @@ use std::time::{Duration, Instant, SystemTime};
 use eframe::egui;
 #[cfg(windows)]
 use pcap2good_core::decode::Decoder;
+use pcap2good_core::pipeline::LinkType;
 #[cfg(windows)]
-use pcap2good_core::pipeline::{CapturedFrame, LinkType, Timestamp};
+use pcap2good_core::pipeline::{CapturedFrame, Timestamp};
 #[cfg(windows)]
 use pcap2good_core::snapshot_outcome;
 use pcap2good_core::{DecodeOutcome, WarningCode, decode_capture_file};
@@ -41,6 +42,14 @@ enum Status {
     Error(String),
     Saved,
     SavedAchievements,
+    SavedCapture,
+}
+
+#[derive(Clone, Debug)]
+struct RecordedFrame {
+    link_type: LinkType,
+    timestamp_micros: u64,
+    data: Vec<u8>,
 }
 
 struct LiveUpdate {
@@ -90,6 +99,9 @@ struct Pcap2GoodApp {
     /// Wall-clock time the live capture started; flow timestamps are relative
     /// to it.
     live_started_wall: Option<SystemTime>,
+    /// Frames captured through PktMon, kept so the capture can be saved as
+    /// pcapng both during and after live capture.
+    live_recording: Option<Arc<Mutex<Vec<RecordedFrame>>>>,
 }
 
 impl Pcap2GoodApp {
@@ -107,6 +119,7 @@ impl Pcap2GoodApp {
             live: None,
             live_elapsed: None,
             live_started_wall: None,
+            live_recording: None,
         };
 
         if let Some(arg) = std::env::args_os().nth(1) {
@@ -158,6 +171,7 @@ impl Pcap2GoodApp {
                 self.status = Status::Idle;
                 self.live_elapsed = None;
                 self.live_started_wall = None;
+                self.live_recording = None;
                 true
             }
             Ok(_) => {
@@ -211,6 +225,22 @@ impl Pcap2GoodApp {
 
     fn export_timestamp_suffix(&self) -> String {
         self.flow_start_datetime()
+            .map(|started| format!("-{}", started.format("%Y%m%d-%H%M%S")))
+            .unwrap_or_default()
+    }
+
+    fn live_packet_count(&self) -> usize {
+        self.live_recording
+            .as_ref()
+            .and_then(|recording| recording.lock().ok().map(|frames| frames.len()))
+            .unwrap_or_default()
+    }
+
+    fn live_capture_timestamp_suffix(&self) -> String {
+        self.live_started_wall
+            .map(|wall| {
+                chrono::DateTime::<chrono::Utc>::from(wall).with_timezone(&chrono::Local)
+            })
             .map(|started| format!("-{}", started.format("%Y%m%d-%H%M%S")))
             .unwrap_or_default()
     }
@@ -279,6 +309,43 @@ impl Pcap2GoodApp {
         {
             match std::fs::write(&path, contents) {
                 Ok(()) => self.status = Status::SavedAchievements,
+                Err(error) => {
+                    self.status =
+                        Status::Error(format!("Failed to write {}: {error}", path.display()));
+                }
+            }
+        }
+    }
+
+    fn save_live_capture_dialog(&mut self) {
+        let Some(recording) = self.live_recording.clone() else {
+            return;
+        };
+        if self.live_packet_count() == 0 {
+            return;
+        }
+
+        let suggested = format!(
+            "live-capture{}.pcapng",
+            self.live_capture_timestamp_suffix()
+        );
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Save capture")
+            .add_filter("pcapng capture", &["pcapng"])
+            .set_file_name(suggested)
+            .save_file()
+        {
+            let frames = match recording.lock() {
+                Ok(frames) => frames.clone(),
+                Err(_) => {
+                    self.status =
+                        Status::Error("Failed to read the recorded capture.".to_owned());
+                    return;
+                }
+            };
+            let contents = build_pcapng(&frames);
+            match std::fs::write(&path, contents) {
+                Ok(()) => self.status = Status::SavedCapture,
                 Err(error) => {
                     self.status =
                         Status::Error(format!("Failed to write {}: {error}", path.display()));
@@ -368,7 +435,10 @@ impl Pcap2GoodApp {
             let (tx, rx) = mpsc::channel();
             let stop = Arc::new(AtomicBool::new(false));
             let shared_latest = Arc::new(Mutex::new(None));
+            let recording = Arc::new(Mutex::new(Vec::new()));
             let started = Instant::now();
+            let wall_started = SystemTime::now();
+            let wall_started_micros = system_time_micros(wall_started);
 
             self.selected = None;
             self.selected_size = 0;
@@ -376,15 +446,23 @@ impl Pcap2GoodApp {
             self.json.clear();
             self.status = Status::Idle;
             self.live_elapsed = None;
-            self.live_started_wall = Some(SystemTime::now());
+            self.live_started_wall = Some(wall_started);
+            self.live_recording = Some(recording.clone());
 
             let ctx = ctx.clone();
             let stop_clone = stop.clone();
             let latest_clone = shared_latest.clone();
+            let recording_clone = recording.clone();
             let handle = std::thread::spawn(move || {
-                if let Err(error) =
-                    capture_live(ctx.clone(), tx.clone(), stop, latest_clone, started)
-                {
+                if let Err(error) = capture_live(
+                    ctx.clone(),
+                    tx.clone(),
+                    stop,
+                    latest_clone,
+                    started,
+                    wall_started_micros,
+                    recording_clone,
+                ) {
                     let _ = tx.send(LiveMessage::Failed(error));
                     ctx.request_repaint();
                 }
@@ -511,6 +589,7 @@ impl Pcap2GoodApp {
             Status::Error(message) => (message.clone(), ERROR),
             Status::Saved => ("Saved GOOD JSON.".to_owned(), OK),
             Status::SavedAchievements => ("Saved achievements.".to_owned(), OK),
+            Status::SavedCapture => ("Saved capture file.".to_owned(), OK),
         }
     }
 
@@ -603,6 +682,7 @@ impl Pcap2GoodApp {
         self.json.clear();
         self.live_elapsed = None;
         self.live_started_wall = None;
+        self.live_recording = None;
         self.status = Status::Idle;
     }
 
@@ -679,6 +759,8 @@ impl eframe::App for Pcap2GoodApp {
 
         if self.is_capturing() {
             let mut stop = false;
+            let mut export_capture = false;
+            let frame_count = self.live_packet_count();
 
             egui::TopBottomPanel::bottom("live-controls").show(ctx, |ui| {
                 ui.add_space(8.0);
@@ -699,6 +781,17 @@ impl eframe::App for Pcap2GoodApp {
 
                     ui.add_space(4.0);
                     ui.vertical_centered(|ui| {
+                        let capture =
+                            egui::Button::new(format!("Export capture (.pcapng, {frame_count})"))
+                                .small();
+                        if ui
+                            .add_enabled(frame_count > 0, capture)
+                            .on_disabled_hover_text("Waiting for captured packets.")
+                            .clicked()
+                        {
+                            export_capture = true;
+                        }
+                        ui.add_space(4.0);
                         ui.label(
                             egui::RichText::new(
                                 "Capturing UDP 22101-22102 through PktMon; data stays local.",
@@ -724,6 +817,9 @@ impl eframe::App for Pcap2GoodApp {
 
             if stop {
                 self.stop_live();
+            }
+            if export_capture {
+                self.save_live_capture_dialog();
             }
             return;
         }
@@ -764,6 +860,22 @@ impl eframe::App for Pcap2GoodApp {
                 .min_size(egui::vec2(ui.available_width(), 46.0));
                 if ui.add_enabled(!self.json.is_empty(), export).clicked() {
                     self.save_dialog();
+                }
+
+                if self.live_elapsed.is_some() {
+                    let frame_count = self.live_packet_count();
+                    if frame_count > 0 {
+                        ui.add_space(4.0);
+                        ui.vertical_centered(|ui| {
+                            let capture = egui::Button::new(format!(
+                                "Export capture (.pcapng, {frame_count})"
+                            ))
+                            .small();
+                            if ui.add(capture).clicked() {
+                                self.save_live_capture_dialog();
+                            }
+                        });
+                    }
                 }
 
                 let achievement_count = self
@@ -961,6 +1073,8 @@ fn capture_live(
     stop: Arc<AtomicBool>,
     shared_latest: Arc<Mutex<Option<LiveUpdate>>>,
     started: Instant,
+    wall_started_micros: u64,
+    recording: Arc<Mutex<Vec<RecordedFrame>>>,
 ) -> Result<(), String> {
     use std::sync::mpsc::RecvTimeoutError;
 
@@ -1005,14 +1119,20 @@ fn capture_live(
                 };
 
                 if let Some(link_type) = link_type {
+                    let micros = u64::try_from(started.elapsed().as_micros()).unwrap_or(u64::MAX);
+                    let data = packet.payload.to_vec().clone();
                     decoder.process_frame(CapturedFrame {
-                        timestamp: Timestamp {
-                            micros: u64::try_from(started.elapsed().as_micros())
-                                .unwrap_or(u64::MAX),
-                        },
+                        timestamp: Timestamp { micros },
                         link_type,
-                        data: packet.payload.to_vec().clone(),
+                        data: data.clone(),
                     });
+                    if let Ok(mut frames) = recording.lock() {
+                        frames.push(RecordedFrame {
+                            link_type,
+                            timestamp_micros: wall_started_micros.saturating_add(micros),
+                            data,
+                        });
+                    }
                 }
             }
             Err(RecvTimeoutError::Timeout) => {}
@@ -1249,6 +1369,107 @@ fn format_bytes(bytes: u64) -> String {
         format!("{value:.0} {}", UNITS[unit])
     } else {
         format!("{value:.1} {}", UNITS[unit])
+    }
+}
+
+#[cfg(windows)]
+fn system_time_micros(time: SystemTime) -> u64 {
+    time.duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| u64::try_from(duration.as_micros()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
+fn build_pcapng(frames: &[RecordedFrame]) -> Vec<u8> {
+    let mut out = Vec::new();
+
+    // Section Header Block, little-endian, version 1.0, no section length.
+    let mut shb = Vec::new();
+    shb.extend_from_slice(&0x1A2B_3C4Du32.to_le_bytes());
+    shb.extend_from_slice(&1u16.to_le_bytes());
+    shb.extend_from_slice(&0u16.to_le_bytes());
+    shb.extend_from_slice(&(-1i64).to_le_bytes());
+    write_pcapng_block(&mut out, 0x0A0D_0D0A, &shb);
+
+    let mut interfaces: Vec<LinkType> = Vec::new();
+    for frame in frames {
+        if !interfaces.contains(&frame.link_type) {
+            interfaces.push(frame.link_type);
+        }
+    }
+
+    for link_type in &interfaces {
+        let mut idb = Vec::new();
+        idb.extend_from_slice(
+            &u16::try_from(link_type.0)
+                .unwrap_or_default()
+                .to_le_bytes(),
+        );
+        idb.extend_from_slice(&0u16.to_le_bytes());
+        idb.extend_from_slice(&0u32.to_le_bytes()); // No snap length limit.
+        write_pcapng_block(&mut out, 1, &idb);
+    }
+
+    for frame in frames {
+        let interface_id = interfaces
+            .iter()
+            .position(|link_type| *link_type == frame.link_type)
+            .unwrap_or_default() as u32;
+        let len = u32::try_from(frame.data.len()).unwrap_or(u32::MAX);
+        let mut epb = Vec::new();
+        epb.extend_from_slice(&interface_id.to_le_bytes());
+        epb.extend_from_slice(&((frame.timestamp_micros >> 32) as u32).to_le_bytes());
+        epb.extend_from_slice(&(frame.timestamp_micros as u32).to_le_bytes());
+        epb.extend_from_slice(&len.to_le_bytes());
+        epb.extend_from_slice(&len.to_le_bytes());
+        epb.extend_from_slice(&frame.data);
+        write_pcapng_block(&mut out, 6, &epb);
+    }
+
+    out
+}
+
+fn write_pcapng_block(out: &mut Vec<u8>, block_type: u32, body: &[u8]) {
+    let padded_len = (body.len() + 3) & !3;
+    let total_len = u32::try_from(12 + padded_len).unwrap_or(u32::MAX);
+    out.extend_from_slice(&block_type.to_le_bytes());
+    out.extend_from_slice(&total_len.to_le_bytes());
+    out.extend_from_slice(body);
+    out.resize(out.len() + (padded_len - body.len()), 0);
+    out.extend_from_slice(&total_len.to_le_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pcapng_export_is_readable() {
+        let frames = vec![
+            RecordedFrame {
+                link_type: LinkType(1),
+                timestamp_micros: 1_700_000_000_123_456,
+                data: vec![0xde, 0xad, 0xbe, 0xef, 0x01],
+            },
+            RecordedFrame {
+                link_type: LinkType(101),
+                timestamp_micros: 1_700_000_001_000_000,
+                data: vec![0x45, 0x00, 0x00, 0x14],
+            },
+        ];
+
+        let bytes = build_pcapng(&frames);
+        let mut captured = Vec::new();
+        let stats =
+            pcap2good_core::capture::read_capture_bytes(&bytes, |frame| captured.push(frame))
+                .unwrap();
+
+        assert_eq!(stats.packets, 2);
+        assert_eq!(captured[0].link_type, frames[0].link_type);
+        assert_eq!(captured[0].timestamp.micros, frames[0].timestamp_micros);
+        assert_eq!(captured[0].data, frames[0].data);
+        assert_eq!(captured[1].link_type, frames[1].link_type);
+        assert_eq!(captured[1].timestamp.micros, frames[1].timestamp_micros);
+        assert_eq!(captured[1].data, frames[1].data);
     }
 }
 
