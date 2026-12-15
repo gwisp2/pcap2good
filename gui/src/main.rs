@@ -238,20 +238,14 @@ impl Pcap2GoodApp {
 
     fn live_capture_timestamp_suffix(&self) -> String {
         self.live_started_wall
-            .map(|wall| {
-                chrono::DateTime::<chrono::Utc>::from(wall).with_timezone(&chrono::Local)
-            })
+            .map(|wall| chrono::DateTime::<chrono::Utc>::from(wall).with_timezone(&chrono::Local))
             .map(|started| format!("-{}", started.format("%Y%m%d-%H%M%S")))
             .unwrap_or_default()
     }
 
     fn export_file_name(&self, suffix: &str, fallback: &str) -> String {
         let stamp = self.export_timestamp_suffix();
-        if let Some(stem) = self
-            .selected
-            .as_ref()
-            .and_then(|path| path.file_stem())
-        {
+        if let Some(stem) = self.selected.as_ref().and_then(|path| path.file_stem()) {
             format!("{}{stamp}{suffix}", stem.to_string_lossy())
         } else if self.live_elapsed.is_some() {
             format!("live-capture{stamp}{suffix}")
@@ -338,8 +332,7 @@ impl Pcap2GoodApp {
             let frames = match recording.lock() {
                 Ok(frames) => frames.clone(),
                 Err(_) => {
-                    self.status =
-                        Status::Error("Failed to read the recorded capture.".to_owned());
+                    self.status = Status::Error("Failed to read the recorded capture.".to_owned());
                     return;
                 }
             };
@@ -1399,11 +1392,7 @@ fn build_pcapng(frames: &[RecordedFrame]) -> Vec<u8> {
 
     for link_type in &interfaces {
         let mut idb = Vec::new();
-        idb.extend_from_slice(
-            &u16::try_from(link_type.0)
-                .unwrap_or_default()
-                .to_le_bytes(),
-        );
+        idb.extend_from_slice(&u16::try_from(link_type.0).unwrap_or_default().to_le_bytes());
         idb.extend_from_slice(&0u16.to_le_bytes());
         idb.extend_from_slice(&0u32.to_le_bytes()); // No snap length limit.
         write_pcapng_block(&mut out, 1, &idb);

@@ -367,10 +367,8 @@ fn run_cli(path: &Path, extra_args: &[&str]) -> Output {
 }
 
 fn temp_capture(name: &str, frames: &[Vec<u8>]) -> PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "pcap2good-it-{}-{name}.pcap",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("pcap2good-it-{}-{name}.pcap", std::process::id()));
     write_pcap(&path, frames);
     path
 }
@@ -504,8 +502,7 @@ fn compact_output_is_a_single_line() {
 fn writes_good_data_to_output_file() {
     let frames = vec![ethernet_frame(&udp_packet(&[0, 0, 0, 0xff]))];
     let capture = temp_capture("output-file", &frames);
-    let out =
-        std::env::temp_dir().join(format!("pcap2good-it-{}-good.json", std::process::id()));
+    let out = std::env::temp_dir().join(format!("pcap2good-it-{}-good.json", std::process::id()));
     fs::remove_file(&out).ok();
 
     let output = run_cli(&capture, &["--out", out.to_str().unwrap()]);
@@ -541,8 +538,7 @@ fn writes_good_data_to_output_file() {
 #[test]
 fn dumps_commands_as_bin_and_json() {
     let path = temp_capture("dump", &capture_with_game_data());
-    let dump_dir =
-        std::env::temp_dir().join(format!("pcap2good-it-{}-dump", std::process::id()));
+    let dump_dir = std::env::temp_dir().join(format!("pcap2good-it-{}-dump", std::process::id()));
     fs::remove_dir_all(&dump_dir).ok();
 
     let output = run_cli(&path, &["--dump-commands", dump_dir.to_str().unwrap()]);
@@ -635,8 +631,14 @@ fn many_undecryptable_packets_do_not_report_a_session_key_failure() {
     assert!(output.status.success());
 
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(!stderr.contains("session key was not established"), "{stderr}");
-    assert!(stderr.contains("no character or inventory data"), "{stderr}");
+    assert!(
+        !stderr.contains("session key was not established"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("no character or inventory data"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -681,8 +683,7 @@ fn ethernet_header_is_the_expected_length() {
 
 #[test]
 fn empty_file_is_an_error() {
-    let path =
-        std::env::temp_dir().join(format!("pcap2good-it-{}-zero.pcap", std::process::id()));
+    let path = std::env::temp_dir().join(format!("pcap2good-it-{}-zero.pcap", std::process::id()));
     fs::write(&path, b"").unwrap();
     let output = run_cli(&path, &[]);
     fs::remove_file(&path).ok();
@@ -704,9 +705,7 @@ fn avatar_data_is_detected_by_content_not_command_id() {
         )),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.good.characters.len(), 1);
     assert_eq!(outcome.good.characters[0].level, 90);
@@ -730,9 +729,7 @@ fn avatar_field_with_an_out_of_range_id_is_not_used() {
         )),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert!(outcome.good.characters.is_empty());
     assert_eq!(outcome.flows[0].stats.avatar_packets, 0);
@@ -759,9 +756,7 @@ fn character_items_are_not_mistaken_for_avatar_lists() {
         )),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert!(outcome.good.characters.is_empty());
     assert_eq!(outcome.flows[0].stats.avatar_packets, 0);
@@ -772,9 +767,7 @@ fn item_data_is_detected_by_content_not_command_id() {
     let body = message_list_with_field(42, &inventory_items());
     let frames = vec![handshake_frame(40000), content_frame(4242, body)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows[0].stats.item_packets, 1);
     assert!(outcome.good.materials.contains_key("Sunsettia"));
@@ -786,9 +779,7 @@ fn item_list_with_fewer_than_ten_items_is_ignored() {
     let body = message_list_with_field(42, &items);
     let frames = vec![handshake_frame(40000), content_frame(4242, body)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows[0].stats.item_packets, 0);
 }
@@ -803,9 +794,7 @@ fn item_list_with_too_many_unknown_ids_is_ignored() {
     let body = message_list_with_field(42, &items);
     let frames = vec![handshake_frame(40000), content_frame(4242, body)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows[0].stats.item_packets, 0);
 }
@@ -819,9 +808,7 @@ fn item_list_at_ninety_percent_known_is_accepted() {
     let body = message_list_with_field(42, &items);
     let frames = vec![handshake_frame(40000), content_frame(4242, body)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows[0].stats.item_packets, 1);
     assert!(outcome.good.materials.contains_key("Sunsettia"));
@@ -845,9 +832,7 @@ fn later_item_updates_do_not_replace_the_inventory() {
         )),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows[0].stats.item_packets, 2);
     assert_eq!(outcome.good.artifacts.len(), 1);
@@ -874,9 +859,7 @@ fn achievement_frames() -> Vec<Vec<u8>> {
 #[test]
 fn achievement_packet_is_detected_by_content() {
     let frames = achievement_frames();
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.achievements.gi_achievements, vec![80001, 80002]);
     assert_eq!(outcome.flows[0].stats.achievement_packets, 1);
@@ -892,9 +875,7 @@ fn achievement_list_with_unknown_ids_is_ignored() {
     let body = raw_list_with_field(9, &entries);
     let frames = vec![handshake_frame(40000), content_frame(4164, body)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert!(outcome.achievements.gi_achievements.is_empty());
     assert_eq!(outcome.flows[0].stats.achievement_packets, 0);
@@ -936,9 +917,7 @@ fn multiple_flows_are_decoded_independently() {
         avatar_frame(40001, 0, 80),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows.len(), 2);
     assert_eq!(outcome.selected_flow, Some(outcome.flows[0].id));
@@ -961,9 +940,7 @@ fn reconnecting_on_the_same_flow_key_starts_a_new_session() {
         avatar_frame(40000, 0, 80),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows.len(), 2);
     assert_eq!(outcome.flows[0].good.characters[0].level, 90);
@@ -979,9 +956,7 @@ fn selects_the_first_flow_with_player_data() {
         avatar_frame(40001, 0, 80),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows.len(), 2);
     assert_eq!(outcome.selected_flow, Some(outcome.flows[1].id));
@@ -997,9 +972,7 @@ fn selects_the_first_flow_with_player_data() {
 fn multiple_flows_without_player_data_do_not_warn() {
     let frames = vec![handshake_frame(40000), handshake_frame(40001)];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows.len(), 2);
     assert!(!outcome.warnings.iter().any(|warning| matches!(
@@ -1017,9 +990,7 @@ fn handshake_on_one_flow_does_not_reset_another_flow() {
         avatar_frame(40000, 1, 80),
     ];
 
-    let outcome =
-        pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None)
-            .unwrap();
+    let outcome = pcap2good_core::decode_capture_bytes(&pcap_bytes(&frames), None).unwrap();
 
     assert_eq!(outcome.flows.len(), 2);
     assert_eq!(outcome.flows[0].stats.commands, 2);

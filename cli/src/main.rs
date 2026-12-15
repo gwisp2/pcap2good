@@ -132,10 +132,7 @@ fn decode(args: DecodeArgs) -> Result<()> {
         }
     }
 
-    eprintln!(
-        "Game data version: {}",
-        pcap2good_core::GAME_VERSION
-    );
+    eprintln!("Game data version: {}", pcap2good_core::GAME_VERSION);
     eprintln!(
         "Read {} packets ({} on game ports), decoded {} commands",
         outcome.capture.packets, outcome.capture.game_packets, outcome.decode.commands

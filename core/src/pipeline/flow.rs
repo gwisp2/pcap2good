@@ -161,12 +161,7 @@ impl FlowHandler for FlowPipeline {
         self.router.finish();
         self.stats.malformed_commands = self.framer.malformed_commands;
 
-        let good = self
-            .router
-            .sinks
-            .player
-            .data
-            .export_genshin_optimizer();
+        let good = self.router.sinks.player.data.export_genshin_optimizer();
         let achievements = std::mem::take(&mut self.router.sinks.achievements.store);
 
         FlowOutcome {
@@ -196,12 +191,7 @@ impl FlowPipeline {
             key: self.key,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
-            good: self
-                .router
-                .sinks
-                .player
-                .data
-                .export_genshin_optimizer(),
+            good: self.router.sinks.player.data.export_genshin_optimizer(),
             achievements: self.router.sinks.achievements.store.clone(),
             stats,
             warnings: Vec::new(),
