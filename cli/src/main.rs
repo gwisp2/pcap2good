@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{ArgAction, Args, Parser, Subcommand};
+use clap::{ArgAction, Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use pcap2good_core::decode_capture_file;
@@ -17,12 +17,7 @@ use pcap2good_core::decode_capture_file;
 #[command(
     name = "pcap2good",
     version,
-    about = "Extract Genshin Impact player data from a packet capture",
-    long_about = "Extract Genshin Impact characters, weapons and artifacts from a .pcap or \
-                  .pcapng capture and write them to stdout or to a file as GOOD data.\n\n\
-                  Completed achievements are extracted separately with --achievements.\n\n\
-                  The capture must include the game's connection handshake, so start capturing \
-                  before Genshin Impact is launched or before logging in."
+    about = "Extract Genshin Impact player data from a packet capture"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -68,7 +63,29 @@ struct ExportArgs {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let version = format!(
+        "{} (for game version {})",
+        env!("CARGO_PKG_VERSION"),
+        pcap2good_core::GAME_VERSION
+    );
+    let version: &'static str = Box::leak(version.into_boxed_str());
+    let long_about = format!(
+        "Extract Genshin Impact characters, weapons and artifacts from a .pcap or \
+         .pcapng capture and write them to stdout or to a file as GOOD data.\n\n\
+         Completed achievements are extracted separately with --achievements.\n\n\
+         The capture must include the game's connection handshake, so start capturing \
+         before Genshin Impact is launched or before logging in.\n\n\
+         For game version {}.",
+        pcap2good_core::GAME_VERSION
+    );
+    let matches = Cli::command()
+        .version(version)
+        .long_about(long_about)
+        .get_matches();
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => error.exit(),
+    };
     init_tracing(cli.verbose);
 
     match run(cli.command) {
@@ -115,6 +132,10 @@ fn decode(args: DecodeArgs) -> Result<()> {
         }
     }
 
+    eprintln!(
+        "Game data version: {}",
+        pcap2good_core::GAME_VERSION
+    );
     eprintln!(
         "Read {} packets ({} on game ports), decoded {} commands",
         outcome.capture.packets, outcome.capture.game_packets, outcome.decode.commands

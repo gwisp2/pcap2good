@@ -1,13 +1,32 @@
-import init, { decode } from "./pkg/pcap2good.js";
+import init, { decode, game_version } from "./pkg/pcap2good.js";
 
 let initialised = null;
 
+async function ensureInitialised() {
+  initialised ??= init();
+  await initialised;
+}
+
 self.addEventListener("message", async (event) => {
-  const { file } = event.data;
+  const message = event.data;
+
+  if (message?.type === "version") {
+    try {
+      await ensureInitialised();
+      self.postMessage({ type: "version", version: game_version() });
+    } catch (error) {
+      self.postMessage({
+        type: "version-error",
+        error: error?.message ?? String(error),
+      });
+    }
+    return;
+  }
+
+  const { file } = message;
 
   try {
-    initialised ??= init();
-    await initialised;
+    await ensureInitialised();
 
     const bytes = new Uint8Array(await file.arrayBuffer());
     const result = decode(bytes);

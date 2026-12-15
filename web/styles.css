@@ -84,6 +84,12 @@ h3 {
   color: var(--accent-strong);
 }
 
+.version {
+  margin: -0.25rem 0 0.75rem;
+  color: var(--accent-strong);
+  font-size: 0.95rem;
+}
+
 .lede {
   margin: 0 0 2rem;
   max-width: 65ch;

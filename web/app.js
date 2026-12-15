@@ -3,6 +3,7 @@ const worker = new Worker(new URL("./worker.js", import.meta.url), {
 });
 
 const fileInput = document.querySelector("#capture");
+const gameVersion = document.querySelector("#game-version");
 const decodePanel = document.querySelector("#decode-panel");
 const dropZone = document.querySelector("#drop-zone");
 const decoding = document.querySelector("#decoding");
@@ -82,6 +83,14 @@ downloadAchievementsButton.addEventListener("click", () => {
 
 worker.addEventListener("message", (event) => {
   const message = event.data;
+  if (message.type === "version") {
+    gameVersion.textContent = message.version;
+    return;
+  }
+  if (message.type === "version-error") {
+    gameVersion.textContent = "unknown";
+    return;
+  }
   if (!message.ok) {
     finishDecoding(false);
     status.textContent = `Decode failed: ${message.error}`;
@@ -100,6 +109,8 @@ worker.addEventListener("error", (event) => {
   status.textContent = `Worker error: ${event.message}`;
   status.classList.add("error");
 });
+
+worker.postMessage({ type: "version" });
 
 function startDecode(file) {
   selectedFile = file;
