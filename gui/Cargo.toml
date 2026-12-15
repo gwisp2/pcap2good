@@ -7,6 +7,7 @@ description = "egui desktop front end with live PktMon capture for pcap2good"
 license.workspace = true
 
 [dependencies]
+chrono.workspace = true
 eframe.workspace = true
 pcap2good-core.workspace = true
 rfd.workspace = true

@@ -11,6 +11,7 @@ license = "MIT"
 [workspace.dependencies]
 anyhow = "1.0.99"
 base64 = "0.22.1"
+chrono = "0.4"
 clap = { version = "4.5.47", features = ["derive"] }
 eframe = "0.33"
 etherparse = "0.16.0"

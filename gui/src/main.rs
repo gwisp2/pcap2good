@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 #[cfg(windows)]
@@ -87,6 +87,9 @@ struct Pcap2GoodApp {
     started: Option<Instant>,
     live: Option<LiveSession>,
     live_elapsed: Option<Duration>,
+    /// Wall-clock time the live capture started; flow timestamps are relative
+    /// to it.
+    live_started_wall: Option<SystemTime>,
 }
 
 impl Pcap2GoodApp {
@@ -103,6 +106,7 @@ impl Pcap2GoodApp {
             started: None,
             live: None,
             live_elapsed: None,
+            live_started_wall: None,
         };
 
         if let Some(arg) = std::env::args_os().nth(1) {
@@ -153,6 +157,7 @@ impl Pcap2GoodApp {
                 self.json.clear();
                 self.status = Status::Idle;
                 self.live_elapsed = None;
+                self.live_started_wall = None;
                 true
             }
             Ok(_) => {
@@ -186,23 +191,51 @@ impl Pcap2GoodApp {
         }
     }
 
+    /// Start of the exported flow as a local date and time.
+    fn flow_start_datetime(&self) -> Option<chrono::DateTime<chrono::Local>> {
+        let outcome = self.outcome.as_ref()?;
+        let flow = outcome
+            .selected_flow
+            .and_then(|id| outcome.flows.iter().find(|flow| flow.id == id))
+            .or_else(|| outcome.flows.first())?;
+        let micros = i64::try_from(flow.first_seen.micros).ok()?;
+
+        let utc = if let Some(wall) = self.live_started_wall {
+            chrono::DateTime::<chrono::Utc>::from(wall)
+                .checked_add_signed(chrono::Duration::microseconds(micros))?
+        } else {
+            chrono::DateTime::<chrono::Utc>::from_timestamp_micros(micros)?
+        };
+        Some(utc.with_timezone(&chrono::Local))
+    }
+
+    fn export_timestamp_suffix(&self) -> String {
+        self.flow_start_datetime()
+            .map(|started| format!("-{}", started.format("%Y%m%d-%H%M%S")))
+            .unwrap_or_default()
+    }
+
+    fn export_file_name(&self, suffix: &str, fallback: &str) -> String {
+        let stamp = self.export_timestamp_suffix();
+        if let Some(stem) = self
+            .selected
+            .as_ref()
+            .and_then(|path| path.file_stem())
+        {
+            format!("{}{stamp}{suffix}", stem.to_string_lossy())
+        } else if self.live_elapsed.is_some() {
+            format!("live-capture{stamp}{suffix}")
+        } else {
+            format!("{fallback}{stamp}.json")
+        }
+    }
+
     fn save_dialog(&mut self) {
         if self.json.is_empty() {
             return;
         }
 
-        let suggested = self
-            .selected
-            .as_ref()
-            .and_then(|path| path.file_stem())
-            .map(|stem| format!("{}.good.json", stem.to_string_lossy()))
-            .unwrap_or_else(|| {
-                if self.live_elapsed.is_some() {
-                    "live-capture.good.json".to_owned()
-                } else {
-                    "good.json".to_owned()
-                }
-            });
+        let suggested = self.export_file_name(".good.json", "good");
 
         if let Some(path) = rfd::FileDialog::new()
             .set_title("Save GOOD data")
@@ -229,18 +262,7 @@ impl Pcap2GoodApp {
             return;
         }
 
-        let suggested = self
-            .selected
-            .as_ref()
-            .and_then(|path| path.file_stem())
-            .map(|stem| format!("{}.achievements.json", stem.to_string_lossy()))
-            .unwrap_or_else(|| {
-                if self.live_elapsed.is_some() {
-                    "live-capture.achievements.json".to_owned()
-                } else {
-                    "achievements.json".to_owned()
-                }
-            });
+        let suggested = self.export_file_name(".achievements.json", "achievements");
         let contents = match serde_json::to_string_pretty(&outcome.achievements) {
             Ok(contents) => format!("{contents}\n"),
             Err(error) => {
@@ -354,6 +376,7 @@ impl Pcap2GoodApp {
             self.json.clear();
             self.status = Status::Idle;
             self.live_elapsed = None;
+            self.live_started_wall = Some(SystemTime::now());
 
             let ctx = ctx.clone();
             let stop_clone = stop.clone();
@@ -579,6 +602,7 @@ impl Pcap2GoodApp {
         self.outcome = None;
         self.json.clear();
         self.live_elapsed = None;
+        self.live_started_wall = None;
         self.status = Status::Idle;
     }
 
