@@ -5,7 +5,7 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-revision="d54f6f0d423ded9d055bb740a3e5f3aa8f2667f1"
+revision="ea9e30934a772cd8c63c4dd7ddb5620e2f63ab72"
 base="https://gitlab.com/Dimbreath/animegamedata2/-/raw/$revision"
 api="https://gitlab.com/api/v4/projects/83871005/repository/commits/$revision"
 target="$root/3rdparty/AnimeGameData"
