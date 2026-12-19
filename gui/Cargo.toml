@@ -15,3 +15,7 @@ serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 pktmon.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
+ico.workspace = true
